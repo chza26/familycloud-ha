@@ -1,0 +1,33 @@
+name: FamilyCloud
+version: "2026.12.1"
+slug: familycloud
+description: Fotos und Videos der Familie vom iPhone auf das NAS hochladen, ansehen und in Alben sammeln.
+url: https://github.com/chza26/familycloud-ha
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+# Familienansicht im Heimnetz
+ports:
+  8090/tcp: 8090
+ports_description:
+  8090/tcp: Familienansicht im Heimnetz
+# Admin-Bereich in der Seitenleiste, nur für HA-Administratoren
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:image-multiple
+panel_title: FamilyCloud
+panel_admin: true
+# Nur um die Adresse im Heimnetz für Links und QR-Codes zu ermitteln
+hassio_api: true
+# In Home Assistant eingebundener Netzwerkspeicher erscheint unter /share
+# (Verwendung „Freigabe“) oder /media (Verwendung „Medien“).
+map:
+  - share:rw
+  - media:rw
+# Vorschaubilder lassen sich neu erzeugen und blähen Backups nur auf.
+backup_exclude:
+  - "thumbs/*"
+  - "tmp/*"
