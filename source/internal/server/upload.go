@@ -23,7 +23,6 @@ import (
 const (
 	maxChunk     = 16 << 20
 	localReserve = 2 << 30 // always keep free on the Home Assistant disk
-	nasReserve   = 500 << 20
 	fpPart       = 256 << 10
 )
 
@@ -161,7 +160,7 @@ func (s *Server) startUpload(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInsufficientStorage, "Dein Speicherplatz ist voll. Lösche Fotos oder bitte den Admin um mehr Platz.")
 		return
 	}
-	if s.nas.Status().Free < in.Size+pending+nasReserve {
+	if s.nas.Status().Free < in.Size+pending+storage.Reserve {
 		fail(w, http.StatusInsufficientStorage, "Auf dem NAS ist nicht mehr genug Platz.")
 		return
 	}

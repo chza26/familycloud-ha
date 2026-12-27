@@ -26,6 +26,9 @@ const (
 	probeEvery = 10 * time.Second
 	probeLimit = 8 * time.Second
 	keepBackup = 7
+
+	// Reserve stays free on the NAS, for backups and moving files.
+	Reserve = 50 << 20
 )
 
 var ErrOffline = errors.New("Das NAS ist gerade nicht erreichbar. Bitte später noch einmal versuchen.")
@@ -263,7 +266,7 @@ func (s *Storage) Store(src, folder string, taken time.Time, ext string) (string
 	if err != nil {
 		return "", err
 	}
-	if s.Status().Free < info.Size()+100<<20 {
+	if s.Status().Free < info.Size()+Reserve {
 		return "", errors.New("Auf dem NAS ist nicht mehr genug Platz.")
 	}
 	tmpDir := filepath.Join(root, sysDir, "tmp")

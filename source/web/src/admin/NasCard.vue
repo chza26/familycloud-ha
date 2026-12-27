@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Overview } from '../api'
-import { bytes } from '../format'
+import { almostFull, bytes } from '../format'
 import { go } from '../ui'
 
 const props = defineProps<{ nas: Overview['nas']; link?: boolean }>()
 const used = computed(() => props.nas.total - props.nas.free)
-const low = computed(() => props.nas.online && props.nas.free < Math.max(5e9, props.nas.total * 0.05))
+const low = computed(() => props.nas.online && almostFull(props.nas.total, props.nas.free))
 </script>
 
 <template>

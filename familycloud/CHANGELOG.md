@@ -1,5 +1,9 @@
 # Änderungen
 
+## 2026.12.2
+- Auf dem NAS bleiben nur noch 50 MB statt 500 MB frei
+- „Der Speicher ist fast voll“ erscheint erst, wenn es wirklich knapp wird
+
 ## 2026.12.1
 - Erste Version
 - Fotos und Videos vom iPhone hochladen, mit Fortsetzen nach Unterbrechung und Erkennen vorhandener Dateien

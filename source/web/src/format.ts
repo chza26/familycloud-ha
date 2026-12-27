@@ -34,3 +34,6 @@ export function when(iso: string): string {
 }
 
 export const files = (n: number) => (n === 1 ? '1 Datei' : `${n.toLocaleString('de-DE')} Dateien`)
+
+/** Below 5 % free, but never earlier than 5 GB or later than 200 MB. */
+export const almostFull = (total: number, free: number) => free < Math.max(200e6, Math.min(5e9, total * 0.05))
