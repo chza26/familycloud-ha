@@ -11,6 +11,7 @@ defineProps<{ me: Me }>()
 const input = ref<HTMLInputElement>()
 const albumName = ref('')
 const picking = ref(false)
+const preparing = ref(false)
 
 onMounted(async () => {
   if (!targetAlbum.value) return
@@ -24,7 +25,12 @@ function chosen(a: Album | null) {
   albumName.value = a?.name ?? ''
   picking.value = false
 }
+function choose() {
+  preparing.value = true
+  input.value!.click()
+}
 function picked() {
+  preparing.value = false
   add(Array.from(input.value!.files ?? []))
   input.value!.value = ''
 }
@@ -34,7 +40,7 @@ function picked() {
 const order: Record<Job['state'], number> = { error: 0, processing: 1, sending: 1, done: 2, duplicate: 2, waiting: 3 }
 const shown = computed(() => [...jobs].sort((a, b) => order[a.state] - order[b.state] || (order[a.state] === 2 ? b.key - a.key : a.key - b.key)).slice(0, 40))
 const label = (j: Job) =>
-  ({ waiting: 'Wartet', sending: '', processing: 'Wird auf dem NAS gespeichert', done: 'Hochgeladen', duplicate: 'Schon vorhanden, übersprungen', error: j.error })[j.state]
+  ({ waiting: 'Wartet', sending: '', processing: j.saved ? `Wird auf dem NAS gespeichert, ${Math.floor((j.saved / j.size) * 100)} %` : 'Wird verarbeitet', done: 'Hochgeladen', duplicate: 'Schon vorhanden, übersprungen', error: j.error })[j.state]
 </script>
 
 <template>
@@ -42,7 +48,7 @@ const label = (j: Job) =>
   <div class="stack narrow">
     <!-- HEIC is named on purpose: the iPhone then sends the photo as it is and
          duplicates are recognised reliably. The server turns it into JPEG. -->
-    <input ref="input" class="file" type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp,image/heic,image/heif,.heic,.heif,video/*" aria-label="Fotos und Videos auswählen" tabindex="-1" @change="picked" />
+    <input ref="input" class="file" type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp,image/heic,image/heif,.heic,.heif,video/*" aria-label="Fotos und Videos auswählen" tabindex="-1" @change="picked" @cancel="preparing = false" />
 
     <p v-if="offline && open" class="notice" role="status">Verbindung unterbrochen. Es geht weiter, sobald das iPhone wieder im WLAN ist.</p>
     <div v-if="jobs.length" class="card" role="status">
@@ -61,7 +67,8 @@ const label = (j: Job) =>
       <button class="btn small plain" @click="picking = true">Ändern</button>
     </div>
 
-    <button class="btn wide" @click="input!.click()"><Icon name="plus" />{{ jobs.length ? 'Weitere auswählen' : 'Fotos und Videos auswählen' }}</button>
+    <button class="btn wide" @click="choose"><Icon name="plus" />{{ jobs.length ? 'Weitere auswählen' : 'Fotos und Videos auswählen' }}</button>
+    <p v-if="preparing" class="notice calm" role="status">Das iPhone bereitet deine Auswahl vor. Bei langen Videos kann das einige Minuten dauern. Bitte warte, bis sie hier erscheinen.</p>
     <p v-if="!jobs.length" class="muted">Schon vorhandene Fotos werden erkannt und übersprungen. Du kannst also ruhig zu viele auswählen.</p>
 
     <ul v-if="jobs.length" class="card list">
@@ -82,6 +89,7 @@ const label = (j: Job) =>
 </template>
 
 <style scoped>
+.calm { background: var(--green-soft); color: var(--green-deep); }
 .narrow { max-width: 560px; }
 .file { position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px; }
 .head2 { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }

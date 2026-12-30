@@ -6,7 +6,7 @@ import { go } from '../ui'
 
 const props = defineProps<{ nas: Overview['nas']; link?: boolean }>()
 const used = computed(() => props.nas.total - props.nas.free)
-const low = computed(() => props.nas.online && almostFull(props.nas.total, props.nas.free))
+const low = computed(() => props.nas.online && !props.nas.spaceUnknown && almostFull(props.nas.total, props.nas.free))
 </script>
 
 <template>
@@ -19,7 +19,8 @@ const low = computed(() => props.nas.online && almostFull(props.nas.total, props
     <template v-else>
       <div class="top"><h2>NAS</h2><b :class="nas.online ? 'good' : 'bad'">{{ nas.online ? 'Verbunden' : 'Nicht erreichbar' }}</b></div>
       <p class="muted path">{{ nas.root }}</p>
-      <template v-if="nas.online">
+      <p v-if="nas.online && nas.spaceUnknown" class="sp">Freier Platz unbekannt. Das NAS meldet hier nur die Größe eines anderen Speichers ({{ bytes(nas.total) }}). Hochladen geht trotzdem. Den echten Stand siehst du in der FRITZ!Box unter Heimnetz → USB / Speicher.</p>
+      <template v-else-if="nas.online">
         <div class="meter" :class="{ full: low }"><i :style="{ width: `${(used / nas.total) * 100}%` }" /></div>
         <div class="top"><b>{{ bytes(used) }} belegt</b><span class="muted">{{ bytes(nas.free) }} frei von {{ bytes(nas.total) }}</span></div>
         <p v-if="low" class="bad sp"><b>Der Speicher ist fast voll.</b></p>

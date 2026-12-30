@@ -43,6 +43,7 @@ type Server struct {
 	itemMu   sync.Mutex // changes to existing items (trash, restore, purge)
 	commitMu sync.Mutex // duplicate check + insert
 	uploadMu keyed      // one writer per upload
+	saved    sync.Map   // upload ID -> bytes already on the NAS
 	process  chan struct{}
 	zips     zipTickets
 	folderMu sync.Mutex

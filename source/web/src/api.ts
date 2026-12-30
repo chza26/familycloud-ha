@@ -5,12 +5,12 @@ export interface Item {
   width: number; height: number; duration: number; size: number; file: string; mine: boolean; daysLeft?: number
 }
 export interface Album { id: string; name: string; owner: string; count: number; cover: string; mine: boolean; createdAt: string }
-export interface UploadState { id: string; state: 'receiving' | 'processing' | 'done' | 'duplicate' | 'error'; offset: number; error: string; item: string }
+export interface UploadState { id: string; state: 'receiving' | 'processing' | 'done' | 'duplicate' | 'error'; offset: number; error: string; item: string; saved: number }
 export interface AdminUser {
   id: string; name: string; blocked: boolean; deleted: boolean; quotaGB: number; files: number; bytes: number; lastUpload: string; link: string
 }
 export interface Overview {
-  nas: { configured: boolean; online: boolean; root: string; total: number; free: number; error: string }
+  nas: { configured: boolean; online: boolean; root: string; total: number; free: number; error: string; spaceUnknown: boolean }
   users: AdminUser[]
   recent: { user: string; files: number; at: string }[]
   events: { at: string; user: string; error: string; file: string }[] | null

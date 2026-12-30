@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -24,7 +25,7 @@ const (
 	markerFile = "bibliothek"
 	TrashDir   = "Papierkorb"
 	probeEvery = 10 * time.Second
-	probeLimit = 8 * time.Second
+	probeLimit = 20 * time.Second // a sleeping USB disk needs time to spin up
 	keepBackup = 7
 
 	// Reserve stays free on the NAS, for backups and moving files.
@@ -40,6 +41,9 @@ type Status struct {
 	Total      int64  `json:"total"`
 	Free       int64  `json:"free"`
 	Error      string `json:"error"`
+	// SpaceUnknown: the NAS reports the size of another disk. A FRITZ!Box
+	// answers for its small internal memory even below a USB disk's folder.
+	SpaceUnknown bool `json:"spaceUnknown"`
 }
 
 type Storage struct {
@@ -48,6 +52,7 @@ type Storage struct {
 	id     string
 	status Status
 	nameMu sync.Mutex
+	busy   atomic.Int64 // files being written
 }
 
 func New(root, id string) *Storage {
@@ -97,12 +102,18 @@ func (s *Storage) Probe() Status {
 				r.Error = err.Error()
 			} else {
 				r.Online, r.Total, r.Free = true, total, free
+				r.SpaceUnknown = spaceUnknown(root, total, networkMounts(), space)
 			}
 			done <- r
 		}()
 		select {
 		case st = <-done:
 		case <-time.After(probeLimit):
+			// While a long video is being written the NAS answers slowly. That
+			// is no outage; a real one makes the writing fail.
+			if old := s.Status(); s.busy.Load() > 0 && old.Online {
+				return old
+			}
 			st.Error = "Zeitüberschreitung"
 		}
 	}
@@ -112,6 +123,35 @@ func (s *Storage) Probe() Status {
 	}
 	s.mu.Unlock()
 	return st
+}
+
+// spaceUnknown reports whether root lies in a subfolder of a network mount
+// for which the NAS only repeats the numbers of the mount itself.
+func spaceUnknown(root string, total int64, mounts []string, space func(string) (int64, int64, error)) bool {
+	parent := filepath.Dir(root)
+	for _, m := range mounts {
+		if strings.HasPrefix(parent, m+"/") {
+			t, _, err := space(m)
+			return err == nil && t == total
+		}
+	}
+	return false
+}
+
+// Room returns an error if size bytes certainly do not fit on the NAS.
+func (s *Storage) Room(size, pending int64) error {
+	st := s.Status()
+	if st.SpaceUnknown || st.Free >= size+pending+Reserve {
+		return nil
+	}
+	return fmt.Errorf("Auf dem NAS ist nicht genug Platz: Die Datei braucht %s, frei sind noch %s.", mb(size), mb(max(0, st.Free-pending-Reserve)))
+}
+
+func mb(n int64) string {
+	if n >= 10<<30 {
+		return fmt.Sprintf("%d GB", n>>30)
+	}
+	return fmt.Sprintf("%d MB", (n+1<<20-1)>>20)
 }
 
 func space(dir string) (total, free int64, err error) {
@@ -256,8 +296,10 @@ func parseMounts(r io.Reader) []string {
 }
 
 // Store copies a local file into the library and returns its relative path:
-// <folder>/2026/12/2026-12-24_18-30-12.jpg.
-func (s *Storage) Store(src, folder string, taken time.Time, ext string) (string, error) {
+// <folder>/2026/12/2026-12-24_18-30-12.jpg. progress is told the bytes written.
+func (s *Storage) Store(src, folder string, taken time.Time, ext string, progress func(int64)) (string, error) {
+	s.busy.Add(1)
+	defer s.busy.Add(-1)
 	root, err := s.ready()
 	if err != nil {
 		return "", err
@@ -266,8 +308,8 @@ func (s *Storage) Store(src, folder string, taken time.Time, ext string) (string
 	if err != nil {
 		return "", err
 	}
-	if s.Status().Free < info.Size()+Reserve {
-		return "", errors.New("Auf dem NAS ist nicht mehr genug Platz.")
+	if err := s.Room(info.Size(), 0); err != nil {
+		return "", err
 	}
 	tmpDir := filepath.Join(root, sysDir, "tmp")
 	if err := os.MkdirAll(tmpDir, 0o775); err != nil {
@@ -275,7 +317,7 @@ func (s *Storage) Store(src, folder string, taken time.Time, ext string) (string
 	}
 	tmp := filepath.Join(tmpDir, filepath.Base(src)+".part")
 	defer os.Remove(tmp)
-	if err := copyFile(src, tmp, info.Size()); err != nil {
+	if err := copyFile(src, tmp, info.Size(), progress); err != nil {
 		return "", s.wrap(err)
 	}
 	_ = os.Chtimes(tmp, taken, taken)
@@ -309,7 +351,20 @@ func (s *Storage) move(root, from, rel string) (string, error) {
 	return rel, nil
 }
 
-func copyFile(src, dst string, size int64) error {
+type counter struct {
+	w    io.Writer
+	n    int64
+	tell func(int64)
+}
+
+func (c *counter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	c.tell(c.n)
+	return n, err
+}
+
+func copyFile(src, dst string, size int64, progress func(int64)) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -319,7 +374,7 @@ func copyFile(src, dst string, size int64) error {
 	if err != nil {
 		return err
 	}
-	n, err := io.CopyBuffer(struct{ io.Writer }{out}, struct{ io.Reader }{in}, make([]byte, 1<<20))
+	n, err := io.CopyBuffer(&counter{w: out, tell: progress}, struct{ io.Reader }{in}, make([]byte, 1<<20))
 	if err == nil {
 		err = out.Sync()
 	}
@@ -345,7 +400,7 @@ func (s *Storage) wrap(err error) error {
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
 		return errors.New("Auf dem NAS ist nicht mehr genug Platz.")
 	case errors.Is(err, syscall.EFBIG):
-		return errors.New("Die Datei ist zu groß für den USB-Speicher (bei FAT32 höchstens 4 GB).")
+		return errors.New("Die Datei ist zu groß für den USB-Speicher (mit FAT32 höchstens 4 GB).")
 	case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.EROFS):
 		return errors.New("Auf das NAS darf nicht geschrieben werden. Bitte die Rechte des FRITZ!Box-Benutzers prüfen.")
 	}

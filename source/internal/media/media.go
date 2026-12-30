@@ -5,6 +5,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -243,6 +244,9 @@ func video(ctx context.Context, src, thumb string, info *Info) error {
 		return nil // no ffmpeg: store the video without preview
 	}
 	if err != nil {
+		if completeMovie(src) {
+			return nil // unknown to ffprobe, but whole: better kept than refused
+		}
 		return errors.New("Das Video ist beschädigt oder unvollständig.")
 	}
 	var p struct {
@@ -295,6 +299,40 @@ func video(ctx context.Context, src, thumb string, info *Info) error {
 		}
 	}
 	return nil // a missing preview is no reason to reject the video
+}
+
+// completeMovie checks that an MP4/MOV has its index and that no part is cut off.
+func completeMovie(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	moov := false
+	for at := int64(0); at < info.Size(); {
+		var h [16]byte
+		n, _ := f.ReadAt(h[:], at)
+		if n < 8 {
+			return false
+		}
+		size := int64(binary.BigEndian.Uint32(h[:]))
+		switch {
+		case size == 1 && n == 16:
+			size = int64(binary.BigEndian.Uint64(h[8:]))
+		case size == 0:
+			size = info.Size() - at
+		}
+		if size < 8 || size > info.Size()-at {
+			return false
+		}
+		moov = moov || string(h[4:8]) == "moov"
+		at += size
+	}
+	return moov
 }
 
 // CleanName strips paths from an uploaded file name.

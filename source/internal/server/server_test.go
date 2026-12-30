@@ -422,7 +422,7 @@ func TestQuotaAndBadFile(t *testing.T) {
 	if o := e.upload(anna, []byte("<html>kein Foto</html>"), ""); o["state"] != "error" {
 		t.Fatal(o)
 	}
-	if ev := e.json(true, "", "GET", "/api/admin/overview", nil, 200)["events"].([]any); len(ev) != 1 {
+	if ev := e.json(true, "", "GET", "/api/admin/overview", nil, 200)["events"].([]any); len(ev) != 2 {
 		t.Fatal(ev)
 	}
 }
@@ -503,5 +503,23 @@ func TestIndexAndQR(t *testing.T) {
 	}
 	if w := e.do(true, "", "GET", "/api/admin/users/"+id+"/qr", nil); w.Code != 200 || !strings.HasPrefix(w.Body.String(), "<svg") {
 		t.Fatal(w.Code)
+	}
+}
+
+func TestAbandonedUploadsReserveNothing(t *testing.T) {
+	t.Parallel()
+	e := setup(t, "")
+	e.chooseNAS()
+	id, anna := e.user("Anna", 0)
+	huge := store.Upload{ID: "alt", User: id, Size: 1 << 50, State: store.UploadReceiving}
+	e.s.st.PutUpload(huge)
+	e.start(anna, sample(t, "film.mov"), "", 507) // still running: does not fit
+	if ev := e.s.st.Events(); len(ev) != 1 || ev[0].User != "Anna" {
+		t.Fatal("admin not told", ev)
+	}
+	huge.State = store.UploadError
+	e.s.st.PutUpload(huge)
+	if o := e.upload(anna, sample(t, "film.mov"), ""); o["state"] != "done" {
+		t.Fatal(o)
 	}
 }

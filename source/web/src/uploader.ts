@@ -8,7 +8,7 @@ const PARALLEL = 2
 export interface Job {
   key: number; file: File | null; name: string; size: number; album: string
   state: 'waiting' | 'sending' | 'processing' | 'done' | 'duplicate' | 'error'
-  sent: number; error: string; item: string; isVideo: boolean
+  sent: number; saved: number; error: string; item: string; isVideo: boolean
 }
 
 export const jobs = reactive<Job[]>([])
@@ -19,6 +19,8 @@ export const targetAlbum = ref('')
 
 let nextKey = 1
 let running = 0
+
+const GONE = 'Das iPhone gibt die Datei nicht mehr frei. Bitte noch einmal auswählen.'
 
 const finished = (j: Job) => j.state === 'done' || j.state === 'duplicate'
 export const open = computed(() => jobs.filter((j) => !finished(j) && j.state !== 'error').length)
@@ -38,7 +40,7 @@ export function add(files: Iterable<File>) {
   if (!open.value) jobs.splice(0, jobs.length, ...jobs.filter((j) => j.state === 'error'))
   for (const f of files) {
     jobs.push({
-      key: nextKey++, file: f, name: f.name, size: f.size, album: targetAlbum.value, state: 'waiting', sent: 0, error: '', item: '',
+      key: nextKey++, file: f, name: f.name, size: f.size, album: targetAlbum.value, state: 'waiting', sent: 0, saved: 0, error: '', item: '',
       isVideo: f.type.startsWith('video/') || /\.(mov|mp4|m4v)$/i.test(f.name),
     })
   }
@@ -46,7 +48,7 @@ export function add(files: Iterable<File>) {
 }
 
 export function retry(list = jobs.filter((j) => j.state === 'error' && j.file)) {
-  for (const j of list) Object.assign(j, { state: 'waiting', error: '', sent: 0 })
+  for (const j of list) Object.assign(j, { state: 'waiting', error: '', sent: 0, saved: 0 })
   pump()
 }
 
@@ -87,7 +89,7 @@ async function run(j: Job) {
     try {
       fp = await fingerprint(file)
     } catch {
-      throw new Error('Das iPhone gibt die Datei nicht mehr frei. Bitte noch einmal auswählen.')
+      throw new Error(GONE)
     }
     const start = () =>
       patient(() =>
@@ -98,9 +100,14 @@ async function run(j: Job) {
     while (s.state === 'receiving' && s.offset < file.size) {
       j.sent = s.offset
       const from = s.offset
+      // Read first, then send: otherwise a file the phone no longer hands out
+      // looks like a lost connection and would be retried forever.
+      const part = await file.slice(from, from + CHUNK).arrayBuffer().catch(() => {
+        throw new Error(GONE)
+      })
       s = await patient(async () => {
         try {
-          return await call<UploadState>('PATCH', `api/uploads/${s.id}?offset=${from}`, file.slice(from, from + CHUNK))
+          return await call<UploadState>('PATCH', `api/uploads/${s.id}?offset=${from}`, new Blob([part]))
         } catch (e) {
           // The server knows better how much arrived, or was interrupted.
           if (e instanceof ApiError && e.status === 409) return e.body as UploadState
@@ -119,6 +126,7 @@ async function run(j: Job) {
     for (let wait = 400; s.state === 'processing'; wait = Math.min(wait * 1.5, 3000)) {
       await sleep(wait)
       s = await patient(() => call<UploadState>('GET', `api/uploads/${s.id}`))
+      j.saved = s.saved
     }
     if (s.state === 'error') throw new Error(s.error)
     j.item = s.item

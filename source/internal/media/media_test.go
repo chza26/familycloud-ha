@@ -118,3 +118,15 @@ func TestLarge(t *testing.T) {
 		t.Logf("%s: %v", filepath.Base(p), time.Since(start).Round(time.Millisecond))
 	}
 }
+
+func TestCompleteMovie(t *testing.T) {
+	if !completeMovie("testdata/film.mov") {
+		t.Fatal("whole video not recognised")
+	}
+	mov, _ := os.ReadFile("testdata/film.mov")
+	p := filepath.Join(t.TempDir(), "halb.mov")
+	os.WriteFile(p, mov[:len(mov)-500], 0o600)
+	if completeMovie(p) {
+		t.Fatal("cut off video accepted")
+	}
+}

@@ -54,6 +54,7 @@ type uploadOut struct {
 	Offset int64  `json:"offset"`
 	Error  string `json:"error"`
 	Item   string `json:"item"`
+	Saved  int64  `json:"saved"` // bytes already on the NAS while processing
 }
 
 func (s *Server) stagePath(id string) string { return filepath.Join(s.tmpDir(), id+".upload") }
@@ -62,6 +63,9 @@ func (s *Server) uploadOut(u store.Upload) uploadOut {
 	o := uploadOut{ID: u.ID, State: u.State, Error: u.Error, Item: u.Item}
 	if info, err := os.Stat(s.stagePath(u.ID)); err == nil {
 		o.Offset = info.Size()
+	}
+	if n, ok := s.saved.Load(u.ID); ok {
+		o.Saved = n.(int64)
 	}
 	return o
 }
@@ -152,20 +156,21 @@ func (s *Server) startUpload(w http.ResponseWriter, r *http.Request) {
 			reply(w, s.uploadOut(old)) // continue where it stopped
 			return
 		}
-		if old.State == store.UploadReceiving || old.State == store.UploadProcessing {
+		// Abandoned uploads must not reserve space for days.
+		if old.State == store.UploadProcessing || old.State == store.UploadReceiving && time.Since(old.Updated) < 10*time.Minute {
 			pending += old.Size
 		}
 	}
 	if u.QuotaBytes > 0 && s.used(u.ID)+in.Size > u.QuotaBytes {
-		fail(w, http.StatusInsufficientStorage, "Dein Speicherplatz ist voll. Lösche Fotos oder bitte den Admin um mehr Platz.")
+		s.reject(w, u, in.Name, "Dein Speicherplatz ist voll. Lösche Fotos oder bitte den Admin um mehr Platz.")
 		return
 	}
-	if s.nas.Status().Free < in.Size+pending+storage.Reserve {
-		fail(w, http.StatusInsufficientStorage, "Auf dem NAS ist nicht mehr genug Platz.")
+	if err := s.nas.Room(in.Size, pending); err != nil {
+		s.reject(w, u, in.Name, err.Error())
 		return
 	}
 	if storage.FreeBytes(s.cfg.DataDir) < in.Size+localReserve {
-		fail(w, http.StatusInsufficientStorage, "Der Home-Assistant-Rechner hat zu wenig freien Platz für diese Datei.")
+		s.reject(w, u, in.Name, "Der Home-Assistant-Rechner hat zu wenig freien Platz für diese Datei.")
 		return
 	}
 	mod := time.UnixMilli(in.LastModified)
@@ -184,6 +189,12 @@ func (s *Server) startUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, s.uploadOut(up))
+}
+
+// reject refuses a file for lack of space and tells the admin about it.
+func (s *Server) reject(w http.ResponseWriter, u store.User, file, msg string) {
+	s.st.AddEvent(store.Event{At: time.Now(), User: u.Name, File: media.CleanName(file), Error: msg})
+	fail(w, http.StatusInsufficientStorage, msg)
 }
 
 func (s *Server) myUpload(w http.ResponseWriter, r *http.Request) (store.Upload, bool) {
@@ -290,6 +301,7 @@ func (s *Server) Resume() {
 }
 
 func (s *Server) ingest(u store.Upload) {
+	defer s.saved.Delete(u.ID)
 	item, dup, err := s.save(u)
 	if err != nil {
 		u.State, u.Error = store.UploadError, err.Error()
@@ -368,7 +380,7 @@ func (s *Server) save(u store.Upload) (store.Item, bool, error) {
 			return item, false, err
 		}
 	}
-	item.Path, err = s.nas.Store(src, usr.Folder, item.TakenAt, info.Ext)
+	item.Path, err = s.nas.Store(src, usr.Folder, item.TakenAt, info.Ext, func(n int64) { s.saved.Store(u.ID, n) })
 	if err != nil {
 		_ = os.Remove(s.thumbPath(id))
 		return item, false, err
